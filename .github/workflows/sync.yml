@@ -1,0 +1,101 @@
+name: 캘린더 동기화
+
+on:
+  schedule:
+    # 10분마다(매시 7, 17, 27, 37, 47, 57분). GitHub 사정에 따라 몇 분씩 늦어질 수 있습니다.
+    - cron: "7-59/10 * * * *"
+  # "Run workflow" 버튼(바로 동기화)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "미리 보기만 하기(캘린더를 바꾸지 않음)"
+        type: boolean
+        default: false
+
+# 동시에 두 번 돌지 않게 합니다. 실행 중에 버튼을 누르면 끝난 뒤에 이어서 돕니다.
+concurrency:
+  group: calsync
+  cancel-in-progress: false
+
+permissions:
+  contents: write # 동기화 기록을 state 브랜치에 저장
+  actions: write # 자동 실행을 켜진 상태로 유지하거나, 로그인 문제 때 스스로 멈춤
+
+jobs:
+  sync:
+    name: 동기화
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+    steps:
+      - name: 코드 받기
+        run: git clone --quiet --depth=1 --branch "$GITHUB_REF_NAME" "$REMOTE" .
+
+      - name: 준비
+        run: |
+          pipx install uv
+          uv sync --frozen --no-dev
+
+      - name: 설정 불러오기
+        env:
+          CALSYNC_ENV: ${{ secrets.CALSYNC_ENV }}
+        run: |
+          if [ -z "$CALSYNC_ENV" ]; then
+            echo "::error::저장소 Secrets 에 CALSYNC_ENV 가 없습니다. README 의 '자동 실행 설정'을 참고하세요."
+            exit 1
+          fi
+          printf '%s\n' "$CALSYNC_ENV" > .env
+
+      - name: 지난 동기화 기록 불러오기
+        run: |
+          mkdir -p .calsync
+          if git fetch --quiet --depth=1 origin state 2>/dev/null; then
+            git show FETCH_HEAD:state.enc > .calsync/state.enc
+            cp .calsync/state.enc .calsync/state.before
+          fi
+
+      - name: 동기화
+        id: sync
+        run: |
+          set +e
+          uv run --no-sync calsync sync --quiet ${{ inputs.dry_run && '--dry-run' || '' }}
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          case $code in
+            0) ;;
+            2) echo "::warning::일부 일정을 반영하지 못했거나 안전장치가 실행을 막았습니다. 위 기록을 확인하세요." ;;
+            3) echo "::error::설정이나 로그인 정보에 문제가 있습니다. README 의 '문제 해결'을 참고하세요." ;;
+            *) exit $code ;;
+          esac
+
+      - name: 동기화 기록 저장
+        if: always()
+        run: |
+          [ -f .calsync/state.enc ] || exit 0
+          if [ -f .calsync/state.before ] && cmp -s .calsync/state.enc .calsync/state.before; then
+            exit 0 # 바뀐 것이 없으면 저장하지 않음
+          fi
+          work=$(mktemp -d)
+          cp .calsync/state.enc "$work/state.enc"
+          cd "$work"
+          git init --quiet --initial-branch=state
+          git add state.enc
+          git -c user.name="calsync" -c user.email="calsync@users.noreply.github.com" \
+            commit --quiet -m "동기화 기록 (암호화됨)"
+          # 최신 기록 하나만 남깁니다(이력이 쌓이지 않게 덮어씀).
+          git push --quiet --force "$REMOTE" state
+
+      - name: 자동 실행 유지 또는 중지
+        if: always()
+        run: |
+          if [ "${{ steps.sync.outputs.code }}" = "3" ]; then
+            # 로그인 문제는 다시 돌려도 해결되지 않습니다. 10분마다 실패 알림이 쌓이지 않게 멈춥니다.
+            gh workflow disable sync.yml --repo "$GITHUB_REPOSITORY"
+            echo "::error::자동 실행을 멈췄습니다. 문제를 고친 뒤 Actions 탭에서 'Enable workflow' 를 누르세요."
+            exit 1
+          fi
+          # 공개 저장소의 예약 실행은 60일 동안 활동이 없으면 꺼지므로, 켜진 상태를 갱신해 둡니다.
+          gh api --silent -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/sync.yml/enable" || true

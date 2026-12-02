@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>일정 정리 - calsync</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --line: #e2e5ea; --text: #1d2330; --muted: #6b7280;
+    --accent: #2563eb; --danger: #dc2626; --danger-soft: #fee2e2; --pick: #eff6ff; --warn: #b45309;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
+  header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 14px 20px 12px; position: sticky; top: 0; z-index: 5; }
+  .top { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  h1 { font-size: 18px; margin: 0; }
+  .summary { color: var(--muted); }
+  .spacer { flex: 1; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+           padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  button:hover { border-color: #b8bec9; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
+  button.ghost { border-color: transparent; color: var(--muted); }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+  input[type=search], input[type=date], select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--text); }
+  input[type=search] { width: 240px; }
+  label.check { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; user-select: none; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: #fff; cursor: pointer; user-select: none; }
+  .chip input { margin: 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #eef0f4; color: var(--muted); white-space: nowrap; }
+  .badge.warn { background: #fef3c7; color: var(--warn); }
+  main { padding: 0 20px 96px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-top: 14px; }
+  th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; background: #fafbfc; }
+  td.c, th.c { width: 34px; text-align: center; }
+  td.day { white-space: nowrap; width: 150px; font-variant-numeric: tabular-nums; }
+  td.time { white-space: nowrap; width: 120px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  td.cal { white-space: nowrap; width: 220px; }
+  td.title { word-break: break-word; }
+  .sub { color: var(--muted); font-size: 12px; }
+  tr.picked td { background: var(--pick); }
+  tr.locked td { color: var(--muted); }
+  tr.yearline td { background: #f1f3f6; font-weight: 600; color: var(--muted); padding: 5px 10px; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel); border-top: 1px solid var(--line);
+           padding: 10px 20px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; z-index: 6; }
+  .count { font-weight: 600; }
+  .overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); display: none; align-items: center; justify-content: center; z-index: 20; padding: 20px; }
+  .overlay.on { display: flex; }
+  .dialog { background: var(--panel); border-radius: 10px; padding: 22px; max-width: 520px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+  .dialog h2 { margin: 0 0 10px; font-size: 16px; }
+  .dialog ul { margin: 8px 0; padding-left: 18px; }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .notice { margin-top: 14px; padding: 10px 14px; border-radius: 8px; background: #ecfdf5; border: 1px solid #a7f3d0; display: none; }
+  .notice.bad { background: var(--danger-soft); border-color: #fecaca; }
+  .bar { height: 6px; background: #e5e7eb; border-radius: 3px; overflow: hidden; margin-top: 12px; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <h1>일정 정리</h1>
+    <span class="summary" id="summary">일정을 불러오는 중…</span>
+    <span class="spacer"></span>
+    <button id="reload" title="네이버에서 목록을 다시 읽습니다">새로고침</button>
+    <button id="quit" class="ghost" title="이 화면을 닫고 프로그램을 끝냅니다">끝내기</button>
+  </div>
+  <div class="controls">
+    <input type="search" id="q" placeholder="제목·장소·메모 검색">
+    <span>기간</span>
+    <input type="date" id="from"> <span>~</span> <input type="date" id="to">
+    <select id="order">
+      <option value="asc">오래된 일정부터</option>
+      <option value="desc">최근 일정부터</option>
+    </select>
+    <label class="check"><input type="checkbox" id="dupOnly"> 여러 번 들어 있는 일정만 보기</label>
+  </div>
+  <div class="chips" id="chips"></div>
+</header>
+
+<main>
+  <div class="notice" id="notice"></div>
+  <table>
+    <thead>
+      <tr>
+        <th class="c"><input type="checkbox" id="all" title="보이는 일정 모두 선택"></th>
+        <th>날짜</th><th>시간</th><th>제목</th><th>캘린더</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="empty" id="empty" style="display:none">조건에 맞는 일정이 없습니다.</div>
+</main>
+
+<footer>
+  <span class="count" id="count">선택 0건</span>
+  <button id="clear">선택 해제</button>
+  <span class="spacer"></span>
+  <span class="sub">겹친 일정 정리:</span>
+  <select id="keep" title="같은 일정이 여러 캘린더에 있을 때 남겨 둘 캘린더"></select>
+  <button id="pickDup" title="제목·시작·끝이 같은 일정 가운데, 위에서 고른 캘린더의 것 하나만 남기고 나머지를 선택합니다">에 있는 것만 남기고 나머지 선택</button>
+  <button id="delete" class="primary" disabled>선택한 일정 삭제</button>
+</footer>
+
+<div class="overlay" id="confirm">
+  <div class="dialog">
+    <h2 id="confirmTitle">삭제할까요?</h2>
+    <div id="confirmBody"></div>
+    <div class="actions">
+      <button id="confirmNo">취소</button>
+      <button id="confirmYes" class="primary">삭제</button>
+    </div>
+  </div>
+</div>
+<div class="overlay" id="busy">
+  <div class="dialog">
+    <h2 id="busyTitle">지우는 중…</h2>
+    <div id="busyText" class="sub"></div>
+    <div class="bar"><div id="busyBar"></div></div>
+  </div>
+</div>
+
+<script>
+const TOKEN = "__TOKEN__";
+const COLORS = ["#2563eb", "#16a34a", "#d97706", "#9333ea", "#dc2626", "#0891b2", "#be185d", "#4d7c0f", "#7c3aed", "#b45309"];
+let calendars = [], rows = [], shown = [];
+const picked = new Set();
+const hiddenCalendars = new Set();
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { ...options, headers: { "X-Calsync-Token": TOKEN, "Content-Type": "application/json", ...(options.headers || {}) } });
+  if (!response.ok && response.status !== 202) {
+    let message = "요청이 실패했습니다 (" + response.status + ")";
+    try { message = (await response.json()).error || message; } catch (e) {}
+    throw new Error(message);
+  }
+  return response.json();
+}
+
+function notice(text, bad = false) {
+  const box = $("notice");
+  box.textContent = text;
+  box.className = "notice" + (bad ? " bad" : "");
+  box.style.display = text ? "block" : "none";
+}
+
+async function load() {
+  const data = await api("/api/events");
+  calendars = data.calendars;
+  rows = data.rows;
+  const alive = new Set(rows.map((r) => r.id));
+  for (const id of [...picked]) if (!alive.has(id)) picked.delete(id);
+  drawChips();
+  draw();
+}
+
+function drawChips() {
+  $("chips").innerHTML = calendars.map((c, i) => `
+    <label class="chip">
+      <input type="checkbox" data-cal="${i}" ${hiddenCalendars.has(i) ? "" : "checked"}>
+      <span class="dot" style="background:${COLORS[i % COLORS.length]}"></span>
+      <span>${esc(c.name)}</span><span class="sub">${c.count}</span>
+      ${c.shared && !c.readonly ? '<span class="badge warn">다른 사람과 공유</span>' : ""}
+      ${c.readonly ? '<span class="badge">읽기 전용</span>' : ""}
+    </label>`).join("");
+  const keep = $("keep");
+  const before = keep.value;
+  keep.innerHTML = calendars.map((c, i) => c.readonly ? "" : `<option value="${i}">${esc(c.name)}</option>`).join("");
+  if (before) keep.value = before;
+}
+
+function visibleRows() {
+  const q = $("q").value.trim().toLowerCase();
+  const from = $("from").value, to = $("to").value;
+  const dupOnly = $("dupOnly").checked;
+  const list = rows.filter((r) => {
+    if (hiddenCalendars.has(r.cal)) return false;
+    if (dupOnly && r.copies < 2) return false;
+    const day = r.sort.slice(0, 10);
+    if (from && day && day < from) return false;
+    if (to && day && day > to) return false;
+    if (q && !(r.title + " " + r.place + " " + r.memo).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  if ($("order").value === "desc") list.reverse();
+  return list;
+}
+
+function draw() {
+  shown = visibleRows();
+  let html = "", year = "";
+  for (const r of shown) {
+    const y = r.sort.slice(0, 4);
+    if (y !== year) { year = y; html += `<tr class="yearline"><td colspan="5">${y ? y + "년" : "날짜를 읽을 수 없는 일정"}</td></tr>`; }
+    const cal = calendars[r.cal];
+    const locked = cal.readonly;
+    const extra = [r.repeat && `<span class="badge">${esc(r.repeat)}</span>`,
+                   r.copies > 1 && `<span class="badge warn">같은 일정 ${r.copies}개</span>`].filter(Boolean).join(" ");
+    const detail = [r.place && "장소: " + esc(r.place), r.memo && esc(r.memo), r.note && esc(r.note)].filter(Boolean).join(" · ");
+    html += `<tr data-id="${esc(r.id)}" class="${picked.has(r.id) ? "picked" : ""}${locked ? " locked" : ""}">
+      <td class="c"><input type="checkbox" ${picked.has(r.id) ? "checked" : ""} ${locked ? "disabled title='읽기 전용 캘린더라 지울 수 없습니다'" : ""}></td>
+      <td class="day">${esc(r.day)}</td>
+      <td class="time">${esc(r.time)}</td>
+      <td class="title">${esc(r.title) || '<span class="sub">(제목 없음)</span>'} ${extra}${detail ? `<div class="sub">${detail}</div>` : ""}</td>
+      <td class="cal"><span class="dot" style="background:${COLORS[r.cal % COLORS.length]}"></span> ${esc(cal.name)}</td>
+    </tr>`;
+  }
+  $("rows").innerHTML = html;
+  $("empty").style.display = shown.length ? "none" : "block";
+  $("summary").textContent = `전체 ${rows.length}건 가운데 ${shown.length}건 표시`;
+  updateCount();
+}
+
+function selectable(r) { return !calendars[r.cal].readonly; }
+
+function updateCount() {
+  $("count").textContent = `선택 ${picked.size}건`;
+  $("delete").disabled = picked.size === 0;
+  const candidates = shown.filter(selectable);
+  $("all").checked = candidates.length > 0 && candidates.every((r) => picked.has(r.id));
+}
+
+$("rows").addEventListener("change", (event) => {
+  const tr = event.target.closest("tr[data-id]");
+  if (!tr) return;
+  if (event.target.checked) picked.add(tr.dataset.id); else picked.delete(tr.dataset.id);
+  tr.classList.toggle("picked", event.target.checked);
+  updateCount();
+});
+$("all").addEventListener("change", (event) => {
+  for (const r of shown.filter(selectable)) { if (event.target.checked) picked.add(r.id); else picked.delete(r.id); }
+  draw();
+});
+$("chips").addEventListener("change", (event) => {
+  const index = Number(event.target.dataset.cal);
+  if (event.target.checked) hiddenCalendars.delete(index); else hiddenCalendars.add(index);
+  draw();
+});
+for (const id of ["q", "from", "to", "order", "dupOnly"]) $(id).addEventListener("input", draw);
+$("clear").addEventListener("click", () => { picked.clear(); draw(); });
+
+$("pickDup").addEventListener("click", () => {
+  const keep = Number($("keep").value);
+  const groups = new Map();
+  for (const r of shown) {
+    if (r.group < 0 || r.copies < 2) continue;
+    if (!groups.has(r.group)) groups.set(r.group, []);
+    groups.get(r.group).push(r);
+  }
+  let added = 0;
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    // 남길 것: 고른 캘린더에 있는 것. 없으면 그 묶음은 건드리지 않습니다.
+    const survivor = members.find((r) => r.cal === keep);
+    if (!survivor) continue;
+    for (const r of members) {
+      if (r !== survivor && selectable(r) && !picked.has(r.id)) { picked.add(r.id); added++; }
+    }
+  }
+  draw();
+  notice(added ? `겹친 일정 ${added}건을 선택했습니다. '${calendars[keep].name}'에 있는 것은 남습니다. 목록을 확인한 뒤 삭제를 누르세요.`
+               : "지금 보이는 목록에는 그 캘린더와 겹치는 일정이 없습니다.");
+});
+
+$("delete").addEventListener("click", () => {
+  const perCalendar = new Map();
+  for (const r of rows) if (picked.has(r.id)) perCalendar.set(r.cal, (perCalendar.get(r.cal) || 0) + 1);
+  const lines = [...perCalendar].map(([i, n]) => `<li>${esc(calendars[i].name)}: <b>${n}건</b>${calendars[i].shared ? ' <span class="badge warn">다른 사람과 공유하는 캘린더</span>' : ""}</li>`).join("");
+  const repeating = rows.filter((r) => picked.has(r.id) && r.repeat).length;
+  $("confirmTitle").textContent = `일정 ${picked.size}건을 삭제할까요?`;
+  $("confirmBody").innerHTML = `<ul>${lines}</ul>
+    <div>네이버 캘린더에서 지우고, 구글 캘린더의 짝 일정도 함께 지웁니다.</div>
+    ${repeating ? `<div style="margin-top:6px">반복 일정 ${repeating}건이 들어 있습니다. 반복 일정은 모든 회차가 함께 지워집니다.</div>` : ""}
+    <div class="sub" style="margin-top:6px">지운 일정의 원본은 이 컴퓨터의 .calsync 폴더 안 trash 에 보관되어, 필요하면 되살릴 수 있습니다.</div>`;
+  $("confirm").classList.add("on");
+});
+$("confirmNo").addEventListener("click", () => $("confirm").classList.remove("on"));
+$("confirmYes").addEventListener("click", async () => {
+  $("confirm").classList.remove("on");
+  $("busyTitle").textContent = "지우는 중…";
+  $("busyText").textContent = "";
+  $("busyBar").style.width = "0";
+  $("busy").classList.add("on");
+  try {
+    await api("/api/delete", { method: "POST", body: JSON.stringify({ ids: [...picked] }) });
+    while (true) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const status = await api("/api/status");
+      if (status.state === "running") {
+        $("busyText").textContent = `${status.message} (${status.done}/${status.total})`;
+        $("busyBar").style.width = (status.total ? Math.min(100, 100 * status.done / status.total) : 0) + "%";
+        continue;
+      }
+      $("busy").classList.remove("on");
+      notice(status.message, status.state === "error" || status.failed > 0);
+      break;
+    }
+  } catch (error) {
+    $("busy").classList.remove("on");
+    notice(error.message, true);
+  }
+  picked.clear();
+  await load();
+  window.scrollTo({ top: 0 });
+});
+
+$("reload").addEventListener("click", async () => {
+  $("summary").textContent = "네이버에서 다시 읽는 중…";
+  try { await api("/api/reload", { method: "POST", body: "{}" }); await load(); notice(""); }
+  catch (error) { notice(error.message, true); }
+});
+$("quit").addEventListener("click", async () => {
+  try { await api("/api/quit", { method: "POST", body: "{}" }); } catch (e) {}
+  document.body.innerHTML = '<div class="empty">끝냈습니다. 이 창은 닫아도 됩니다.</div>';
+});
+
+load().catch((error) => notice("일정을 불러오지 못했습니다: " + error.message, true));
+</script>
+</body>
+</html>

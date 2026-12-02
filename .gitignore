@@ -1,0 +1,14 @@
+# 비밀 정보: 절대 커밋하지 않습니다
+.env
+token.json
+credentials.json
+client_secret*.json
+
+# 로컬 실행 결과(점검 리포트, 상태 파일)
+.calsync/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
